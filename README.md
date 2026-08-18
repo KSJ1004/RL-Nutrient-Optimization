@@ -96,7 +96,7 @@ the Korea Ministry of Climate, Energy, and Environment (KMCEE):
 <http://water.nier.go.kr>.
 
 The preprocessed dataset used in this study is archived at Zenodo:
-<https://zenodo.org/records/RECORD_ID>  <!-- replace RECORD_ID after publishing -->
+<https://doi.org/10.5281/zenodo.21995825)>
 
 ## Citation
 
