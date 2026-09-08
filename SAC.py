@@ -1,6 +1,6 @@
 """
-SAC.py
-Reinforcement learning-based nutrient load optimization (PPO).
+PPO.py
+Reinforcement learning-based nutrient load optimization (SAC).
 
 Optimizes tributary-specific TP or TN load reductions to meet a target
 water quality at the Changnyeong-Haman (CH) Weir, Nakdong River.
@@ -29,7 +29,11 @@ N_TRIALS = 50              # Bayesian optimization trials
 TOTAL_TIMESTEPS = 500000   # training timesteps
 ALPHA = 1.0                # reward penalty coefficient (sensitivity: 0.5-2.0)
 
-# Target water quality (USEPA river criteria / Korea Class Ib)
+# Policy/value network architecture (manuscript Table A3)
+NET_ARCH = [256, 256]
+
+# Target water quality (TP: Korea Class Ib river criterion;
+# TN: stringent eutrophication-control benchmark)
 TARGET_CONC = {"TP": 0.04, "TN": 0.4}[NUTRIENT]      # mg/L
 
 # Monthly sedimentation rates from local mass balance (Eqs. 3-4)
@@ -103,11 +107,17 @@ class ReductionEnv(gym.Env):
 
     def step(self, action):
         row = self.data.iloc[self.current_step]
-        loads = []
+
+        # Action = reduction ratio RR (0 = no reduction, 1 = complete removal),
+        # consistent with manuscript Eq. (2):
+        #   L_simulated = sum( L_baseline * (1 - RR) * (1 - SR) )
+        baseline_loads, loads = [], []
         for i, trib in enumerate(self.tributary_names):
             conc = row[f"{trib}_{self.nutrient}"]
             flow = row[f"{trib}_Q"]
-            loads.append(conc * action[i] * flow * 86.4)
+            baseline_load = conc * flow * 86.4                 # current (pre-reduction) load
+            baseline_loads.append(baseline_load)
+            loads.append(baseline_load * (1.0 - action[i]))    # post-reduction load
 
         sedimentation = np.array(loads) * self.sed_rates[self.current_step % 12]
         total_load = sum(loads) - sum(sedimentation)
@@ -126,6 +136,7 @@ class ReductionEnv(gym.Env):
         return self._get_observation(), reward, done, {
             "load_error": target_load - total_load,
             "loads": loads,
+            "baseline_loads": baseline_loads,
             "target_load": target_load,
             "total_load": total_load
         }
@@ -136,7 +147,12 @@ def make_env():
 
 
 # ============================================================= #
-# Bayesian optimization (Optuna) -- identical protocol for PPO/SAC/DDPG
+# Bayesian optimization (Optuna) -- identical protocol for PPO/SAC/DDPG.
+# Only the three shared hyperparameters (learning rate, discount factor,
+# batch size) are tuned, over identical search ranges. All algorithm-
+# specific hyperparameters are kept at their Stable-Baselines3 defaults;
+# only the policy/value network architecture is set explicitly (NET_ARCH,
+# manuscript Table A3).
 # ============================================================= #
 def optimize(trial):
     lr = trial.suggest_float('learning_rate', 1e-5, 1e-3, log=True)
@@ -144,7 +160,8 @@ def optimize(trial):
     batch_size = trial.suggest_categorical('batch_size', [32, 64, 128, 256])
     env = DummyVecEnv([make_env])
     model = SAC('MlpPolicy', env, learning_rate=lr, gamma=gamma,
-                batch_size=batch_size, verbose=0)
+                batch_size=batch_size,
+                policy_kwargs=dict(net_arch=NET_ARCH), verbose=0)
     model.learn(total_timesteps=TOTAL_TIMESTEPS)
     rewards = []
     state = env.reset()
@@ -169,14 +186,15 @@ if __name__ == "__main__":
     model = SAC('MlpPolicy', env,
                 learning_rate=study.best_params['learning_rate'],
                 gamma=study.best_params['gamma'],
-                batch_size=study.best_params['batch_size'], verbose=1)
+                batch_size=study.best_params['batch_size'],
+                policy_kwargs=dict(net_arch=NET_ARCH), verbose=1)
     new_logger = configure(f"./logs_SAC_{NUTRIENT}/", ["stdout", "csv", "tensorboard"])
     model.set_logger(new_logger)
     model.learn(total_timesteps=TOTAL_TIMESTEPS)
 
     # Evaluate
     rewards, reductions, load_errors = [], [], []
-    loads_all, total_loads = [], []
+    loads_all, baseline_all, total_loads = [], [], []
     state = env.reset()
     for _ in range(len(data)):
         action, _ = model.predict(state)
@@ -187,13 +205,15 @@ if __name__ == "__main__":
         reductions.append(action)
         load_errors.append(info.get("load_error", 0))
         loads_all.append(info.get("loads", []))
+        baseline_all.append(info.get("baseline_loads", []))
         total_loads.append(info.get("total_load", 0))
         if done:
             break
 
+    # action = reduction ratio (RR); reduced amount = baseline load * RR
     avg_reduction = np.mean(reductions, axis=0).flatten()
-    avg_loads = np.mean(loads_all, axis=0)
-    avg_reduction_loads = avg_loads * avg_reduction
+    avg_baseline = np.mean(baseline_all, axis=0)
+    avg_reduction_loads = avg_baseline * avg_reduction
     results = {label_map[n]: {"reduction_ratio": round(r, 3),
                               "reduction_load_kg_day": round(l, 3)}
                for n, r, l in zip(tributary_names, avg_reduction, avg_reduction_loads)}
