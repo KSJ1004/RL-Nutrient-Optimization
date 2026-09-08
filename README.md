@@ -4,10 +4,11 @@ Source code for a reinforcement learning-based framework that optimizes
 tributary-specific nutrient (TP/TN) load reductions to meet target water
 quality at the Changnyeong-Haman (CH) Weir, Nakdong River, South Korea.
 
-The framework couples an interpretable causal analysis ensemble
-(RFE-RF, SHAP, GAM) with a deep reinforcement learning agent (PPO,
-benchmarked against SAC and DDPG) that learns seasonally and spatially
-differentiated nutrient-reduction policies.
+The framework couples an interpretable statistical/machine-learning
+ensemble (RFE-RF, SHAP, GAM) for environmental driver analysis with a
+deep reinforcement learning agent (PPO, benchmarked against SAC and
+DDPG) that learns seasonally and spatially differentiated
+nutrient-reduction policies.
 
 ## Repository structure
 
@@ -44,8 +45,8 @@ pip install -r requirements.txt
 
 Python 3.9 is recommended.
 
-The causal-analysis scripts `RFE_RF.R` and `GAM.R` require R (≥ 4.0)
-with the following packages:
+The environmental driver-analysis scripts `RFE_RF.R` and `GAM.R` require
+R (≥ 4.0) with the following packages:
 
 ```r
 install.packages(c("caret", "randomForest", "dplyr",
@@ -63,7 +64,7 @@ python SAC.py      # SAC benchmark
 python DDPG.py     # DDPG benchmark
 ```
 
-Causal analysis:
+Environmental driver analysis:
 
 ```bash
 Rscript RFE_RF.R   # variable selection (R / caret)
@@ -78,15 +79,24 @@ rRMSE.
 
 ## Key configuration (aligned with the manuscript)
 
-- Target water quality: TP = 0.04 mg/L, TN = 0.4 mg/L
+- Target water quality: TP = 0.04 mg/L (Korea Class Ib river criterion),
+  TN = 0.4 mg/L (stringent eutrophication-control benchmark)
 - Reward: asymmetric structure — linear below target, exponentially
   decreasing penalty above target, controlled by the penalty
   coefficient `ALPHA` (set to 1.0; sensitivity analyzed over 0.5–2.0)
 - Action space: 7-dimensional continuous vector (HC + six tributaries),
-  each in the 0–1 reduction range
+  each a reduction ratio in the 0–1 range, where 0 = no reduction and
+  1 = complete removal (manuscript Eq. 2); the post-reduction load is
+  `baseline_load * (1 - reduction_ratio) * (1 - sedimentation_rate)`
 - Sedimentation: monthly rates from local mass balance
-- Hyperparameter optimization: Bayesian (Optuna), identical protocol
-  and search ranges across PPO, SAC, and DDPG
+- Network architecture (manuscript Table A3): PPO `[128, 128]`,
+  SAC `[256, 256]`, DDPG `[256, 128]`, set via `policy_kwargs`
+- Hyperparameter optimization: Bayesian (Optuna) with an identical
+  optimization budget (50 trials, 500,000 timesteps) and identical
+  search ranges for the shared hyperparameters (learning rate
+  1e-5–1e-3 log-scaled, discount factor 0.80–0.99, batch size
+  {32, 64, 128, 256}) across PPO, SAC, and DDPG. All algorithm-specific
+  hyperparameters were held at their Stable-Baselines3 default values.
 
 ## Data
 
@@ -96,7 +106,7 @@ the Korea Ministry of Climate, Energy, and Environment (KMCEE):
 <http://water.nier.go.kr>.
 
 The preprocessed dataset used in this study is archived at Zenodo:
-<https://doi.org/10.5281/zenodo.21995825)>
+<https://zenodo.org/records/RECORD_ID>  <!-- replace RECORD_ID after publishing -->
 
 ## Citation
 
