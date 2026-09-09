@@ -46,7 +46,7 @@ pip install -r requirements.txt
 Python 3.9 is recommended.
 
 The environmental driver-analysis scripts `RFE_RF.R` and `GAM.R` require
-R (≥ 4.0) with the following packages:
+R (>= 4.0) with the following packages:
 
 ```r
 install.packages(c("caret", "randomForest", "dplyr",
@@ -73,40 +73,59 @@ Rscript GAM.R      # nonlinear driver analysis (R / mgcv)
 ```
 
 Each RL script performs Bayesian hyperparameter optimization (Optuna,
-50 trials), trains the final policy (500,000 timesteps), and prints
-site-specific reduction rates, average reward, load error, RMSE, and
-rRMSE.
+50 trials), trains the final policy (500,000 timesteps), and evaluates
+the trained policy over the full chronological record.
 
 ## Key configuration (aligned with the manuscript)
 
 - Target water quality: TP = 0.04 mg/L (Korea Class Ib river criterion),
-  TN = 0.4 mg/L (stringent eutrophication-control benchmark)
-- Reward: asymmetric structure — linear below target, exponentially
-  decreasing penalty above target, controlled by the penalty
-  coefficient `ALPHA` (set to 1.0; sensitivity analyzed over 0.5–2.0)
+  TN = 0.4 mg/L (stringent eutrophication-control benchmark).
+- State space: 43 dimensions. For each of the seven controlled inflow
+  sites, TP concentration, TN concentration, TP load, TN load, and
+  discharge are used (35 variables), together with CH target-site TP,
+  TN, discharge, residence time, precipitation, water temperature,
+  solar radiation, and wind speed (8 variables).
 - Action space: 7-dimensional continuous vector (HC + six tributaries),
-  each a reduction ratio in the 0–1 range, where 0 = no reduction and
-  1 = complete removal (manuscript Eq. 2); the post-reduction load is
-  `baseline_load * (1 - reduction_ratio) * (1 - sedimentation_rate)`
-- Sedimentation: monthly rates from local mass balance
+  each a reduction ratio in the 0-1 range, where 0 = no reduction and
+  1 = complete removal (manuscript Eq. 2). The post-reduction load is
+  `baseline_load * (1 - reduction_ratio) * (1 - sedimentation_rate)`.
+- Sedimentation: the prescribed sedimentation rate is selected from the
+  actual calendar month of each weekly observation (`month`, or derived
+  from `date` if needed), rather than from the row index.
+- Training episodes: each episode spans 10% of the dataset and begins at
+  a reproducibly sampled random start position, allowing training to
+  draw contiguous segments from the complete 2014-2022 record. Final
+  evaluation uses the full chronological dataset.
+- Reward: asymmetric structure -- linear below target and exponentially
+  decreasing above target -- controlled by `ALPHA` (1.0; sensitivity
+  analyzed over 0.5-2.0).
 - Network architecture (manuscript Table A3): PPO `[128, 128]`,
-  SAC `[256, 256]`, DDPG `[256, 128]`, set via `policy_kwargs`
-- Hyperparameter optimization: Bayesian (Optuna) with an identical
+  SAC `[256, 256]`, DDPG `[256, 128]`, set via `policy_kwargs`.
+- Hyperparameter optimization: Bayesian (Optuna) with the same
   optimization budget (50 trials, 500,000 timesteps) and identical
-  search ranges for the shared hyperparameters (learning rate
-  1e-5–1e-3 log-scaled, discount factor 0.80–0.99, batch size
-  {32, 64, 128, 256}) across PPO, SAC, and DDPG. All algorithm-specific
-  hyperparameters were held at their Stable-Baselines3 default values.
+  search ranges for shared hyperparameters: learning rate 1e-5-1e-3
+  (log-scaled), discount factor 0.80-0.99, and batch size
+  `{32, 64, 128, 256}`.
+- Algorithm-specific settings are fixed rather than tuned. PPO explicitly
+  uses `n_steps=2048`, `gae_lambda=0.95`, `clip_range=0.2`,
+  `ent_coef=0.0`, `vf_coef=0.6`, and `max_grad_norm=0.5` to match the
+  manuscript/Supplement. SAC and DDPG explicitly use `tau=0.005` and
+  `buffer_size=1,000,000`.
+- Reproducibility: a fixed random seed (`SEED=42`) is used for NumPy,
+  Optuna, the RL algorithms, and episode-start sampling.
+- rRMSE: RMSE is calculated between agent-simulated and observed
+  target-site nutrient loads, then normalized by the mean observed load,
+  matching the manuscript definition.
 
 ## Data
 
-Raw weekly water quality and hydrological monitoring data (2014–2022)
+Raw weekly water quality and hydrological monitoring data (2014-2022)
 are publicly available from the Water Environment Information System of
 the Korea Ministry of Climate, Energy, and Environment (KMCEE):
 <http://water.nier.go.kr>.
 
 The preprocessed dataset used in this study is archived at Zenodo:
-<https://zenodo.org/records/RECORD_ID>  <!-- replace RECORD_ID after publishing -->
+<https://doi.org/10.5281/zenodo.21995825>
 
 ## Citation
 
